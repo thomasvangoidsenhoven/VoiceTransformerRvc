@@ -205,3 +205,22 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Voice Transformer RVC - Project specific
+# Models (can be large files)
+models/*.pth
+models/*.index
+!models/.gitkeep
+
+# Audio files (don't commit audio data)
+audio/input/*
+audio/output/*
+audio/training/*
+audio/training/prepared/*
+!audio/**/.gitkeep
+
+# Temporary audio files
+*.wav
+*.mp3
+*.flac
+*.ogg
