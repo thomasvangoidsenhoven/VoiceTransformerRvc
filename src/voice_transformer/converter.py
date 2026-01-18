@@ -36,8 +36,7 @@ class VoiceConverter:
         self.model_path = Path(model_path) if model_path else None
         self.device = device
         self.f0_method = f0_method
-        self._model = None
-        self._rvc = None
+        self._model_name = None
 
     def load_model(self, model_path: str | Path) -> None:
         """
@@ -52,21 +51,32 @@ class VoiceConverter:
 
         # Import here to avoid import errors if ultimate-rvc not installed
         try:
-            from ultimate_rvc.core.generate.song_cover import convert_audio
-            self._convert_func = convert_audio
+            from ultimate_rvc.core.manage.models import (
+                upload_voice_model,
+                get_voice_model_names,
+            )
         except ImportError:
-            # Fallback: try loading with rvc-python if available
-            try:
-                from rvc_python.infer import RVCInference
-                self._rvc = RVCInference(device=self.device)
-                self._rvc.load_model(str(self.model_path))
-            except ImportError:
-                raise ImportError(
-                    "Neither ultimate-rvc nor rvc-python is installed. "
-                    "Install with: pip install ultimate-rvc[cuda]"
-                )
+            raise ImportError(
+                "ultimate-rvc is not installed. "
+                "Install with: pip install ultimate-rvc[cuda]"
+            )
 
-        print(f"Loaded model: {self.model_path.name}")
+        # Use the model filename (without extension) as the model name
+        self._model_name = self.model_path.stem
+
+        # Check if model is already registered
+        existing_models = get_voice_model_names()
+        if self._model_name not in existing_models:
+            print(f"Registering model: {self._model_name}")
+            # Find associated index file if it exists
+            index_files = list(self.model_path.parent.glob("*.index"))
+            files_to_upload = [self.model_path]
+            if index_files:
+                files_to_upload.append(index_files[0])
+                print(f"Found index file: {index_files[0].name}")
+            upload_voice_model(files=files_to_upload, name=self._model_name)
+
+        print(f"Loaded model: {self._model_name}")
 
     def convert_file(
         self,
@@ -99,37 +109,46 @@ class VoiceConverter:
         Returns:
             Path to the converted audio file.
         """
-        input_path = Path(input_path)
-        output_path = Path(output_path)
+        input_path = Path(input_path).resolve()
+        output_path = Path(output_path).resolve()
 
         if not input_path.exists():
             raise FileNotFoundError(f"Input file not found: {input_path}")
 
-        if self.model_path is None:
+        if self._model_name is None:
             raise ValueError("No model loaded. Call load_model() first.")
 
         # Ensure output directory exists
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Use rvc-python if available (simpler API)
-        if self._rvc is not None:
-            self._rvc.infer_file(
-                str(input_path),
-                str(output_path),
-                pitch=pitch_shift,
-            )
-        else:
-            # Use ultimate-rvc CLI or API
-            import subprocess
-            cmd = [
-                "urvc",
-                "--input", str(input_path),
-                "--output", str(output_path),
-                "--model", str(self.model_path),
-                "--pitch", str(pitch_shift),
-                "--f0-method", self.f0_method,
-            ]
-            subprocess.run(cmd, check=True)
+        # Import and use ultimate-rvc convert function
+        from ultimate_rvc.core.generate.song_cover import convert, F0Method
+
+        # Map f0_method string to enum
+        f0_method_map = {
+            "rmvpe": F0Method.RMVPE,
+            "fcpe": F0Method.FCPE,
+            "crepe": F0Method.CREPE,
+        }
+        f0_enum = f0_method_map.get(self.f0_method, F0Method.RMVPE)
+
+        # Convert using ultimate-rvc
+        result_path = convert(
+            audio_track=input_path,
+            directory=output_path.parent,
+            model_name=self._model_name,
+            n_semitones=pitch_shift,
+            f0_method=f0_enum,
+            index_rate=index_rate,
+            rms_mix_rate=rms_mix_rate,
+            protect_rate=protect,
+            make_directory=True,
+        )
+
+        # Rename to desired output path if different
+        if result_path != output_path:
+            import shutil
+            shutil.move(str(result_path), str(output_path))
 
         print(f"Converted: {input_path.name} -> {output_path.name}")
         return output_path
