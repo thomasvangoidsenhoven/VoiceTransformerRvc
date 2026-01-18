@@ -5,9 +5,11 @@ Saltzpyre Bot Voice Trainer
 Train a voice model for the Saltzpyre character from Warhammer: Vermintide.
 
 Usage:
-    python scripts/train_saltzpyre.py                  # Full training
+    python scripts/train_saltzpyre.py                  # Full training (skips completed steps)
     python scripts/train_saltzpyre.py --dry-run        # Validate config only
     python scripts/train_saltzpyre.py --epochs 50      # Override epochs
+    python scripts/train_saltzpyre.py --force          # Force re-run all steps
+    python scripts/train_saltzpyre.py --force extract  # Force only feature extraction
 
 Model will be saved as "Saltzpyre_v5" in Ultimate-RVC's output directory.
 
@@ -42,6 +44,37 @@ SAVE_INTERVAL = 25       # Save checkpoint every N epochs
 F0_METHOD = "rmvpe"      # Best pitch extraction
 VOCODER = "refine_gan"   # Best quality vocoder (requires 40K or 48K)
 EMBEDDER = "contentvec"  # Audio embedding model
+
+
+# =============================================================================
+# STEP CACHING - Skip completed steps
+# =============================================================================
+
+def step1_completed(model_name: str) -> bool:
+    """Check if dataset already populated."""
+    from ultimate_rvc.core.common import TRAINING_AUDIO_DIR
+    dataset_path = TRAINING_AUDIO_DIR / model_name
+    return dataset_path.exists() and any(dataset_path.iterdir())
+
+
+def step2_completed(model_name: str) -> bool:
+    """Check if preprocessing already done."""
+    from ultimate_rvc.core.common import TRAINING_MODELS_DIR
+    model_path = TRAINING_MODELS_DIR / model_name
+    sliced = model_path / "sliced_audios"
+    sliced_16k = model_path / "sliced_audios_16k"
+    return (sliced.exists() and any(sliced.iterdir()) and
+            sliced_16k.exists() and any(sliced_16k.iterdir()))
+
+
+def step3_completed(model_name: str, f0_method: str, embedder: str) -> bool:
+    """Check if feature extraction already done."""
+    from ultimate_rvc.core.common import TRAINING_MODELS_DIR
+    model_path = TRAINING_MODELS_DIR / model_name
+    f0_dir = model_path / f"f0_{f0_method}"
+    embed_dir = model_path / f"{embedder}_extracted"
+    return (f0_dir.exists() and any(f0_dir.iterdir()) and
+            embed_dir.exists() and any(embed_dir.iterdir()))
 
 
 # =============================================================================
@@ -146,7 +179,7 @@ def print_config(epochs: int, batch_size: int, validation: dict):
 # TRAINING PIPELINE
 # =============================================================================
 
-def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str]):
+def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str], force_steps: list[str] | None = None):
     """
     Execute the full training pipeline using Ultimate-RVC.
 
@@ -155,11 +188,21 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str]):
         2. Preprocess - Normalize, split, resample
         3. Extract features - F0 pitch and embeddings
         4. Train - Neural network training
+
+    Args:
+        epochs: Number of training epochs
+        batch_size: Training batch size
+        audio_files: List of audio file paths
+        force_steps: List of steps to force re-run ("populate", "preprocess", "extract", or "all")
     """
+    force_steps = force_steps or []
+    force_all = "all" in force_steps
+
     # Import Ultimate-RVC modules
     from ultimate_rvc.core.train.prepare import populate_dataset, preprocess_dataset
     from ultimate_rvc.core.train.extract import extract_features
     from ultimate_rvc.core.train.train import run_training
+    from ultimate_rvc.core.common import TRAINING_AUDIO_DIR
     from ultimate_rvc.typing_extra import (
         TrainingSampleRate,
         AudioSplitMethod,
@@ -179,50 +222,66 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str]):
 
     # Step 1: Populate dataset
     print("\n" + "-" * 60)
-    print("[Step 1/4] Creating dataset...")
-    print("-" * 60)
-    print(f"Copying {len(audio_files)} audio files...")
-
-    dataset_path = populate_dataset(
-        name=MODEL_NAME,
-        audio_files=audio_files,
-    )
-    print(f"Dataset created at: {dataset_path}")
+    skip_step1 = not force_all and "populate" not in force_steps and step1_completed(MODEL_NAME)
+    if skip_step1:
+        print("[Step 1/4] Dataset already exists - SKIPPING")
+        print("-" * 60)
+        dataset_path = TRAINING_AUDIO_DIR / MODEL_NAME
+        print(f"Using existing dataset at: {dataset_path}")
+    else:
+        print("[Step 1/4] Creating dataset...")
+        print("-" * 60)
+        print(f"Copying {len(audio_files)} audio files...")
+        dataset_path = populate_dataset(
+            name=MODEL_NAME,
+            audio_files=audio_files,
+        )
+        print(f"Dataset created at: {dataset_path}")
 
     # Step 2: Preprocess dataset
     print("\n" + "-" * 60)
-    print("[Step 2/4] Preprocessing dataset...")
-    print("-" * 60)
-    print("Normalizing, splitting, and resampling audio...")
-
-    preprocess_dataset(
-        model_name=MODEL_NAME,
-        dataset=dataset_path,
-        sample_rate=sample_rate_enum,
-        normalization_mode=AudioNormalizationMode.POST,
-        filter_audio=True,
-        clean_audio=True,  # Remove background noise
-        split_method=AudioSplitMethod.AUTOMATIC,
-        chunk_len=3.0,
-        overlap_len=0.3,
-    )
-    print("Preprocessing complete!")
+    skip_step2 = not force_all and "preprocess" not in force_steps and step2_completed(MODEL_NAME)
+    if skip_step2:
+        print("[Step 2/4] Preprocessing already done - SKIPPING")
+        print("-" * 60)
+        print("Using existing preprocessed audio.")
+    else:
+        print("[Step 2/4] Preprocessing dataset...")
+        print("-" * 60)
+        print("Normalizing, splitting, and resampling audio...")
+        preprocess_dataset(
+            model_name=MODEL_NAME,
+            dataset=dataset_path,
+            sample_rate=sample_rate_enum,
+            normalization_mode=AudioNormalizationMode.POST,
+            filter_audio=True,
+            clean_audio=True,  # Remove background noise
+            split_method=AudioSplitMethod.AUTOMATIC,
+            chunk_len=3.0,
+            overlap_len=0.3,
+        )
+        print("Preprocessing complete!")
 
     # Step 3: Extract features
     print("\n" + "-" * 60)
-    print("[Step 3/4] Extracting features...")
-    print("-" * 60)
-    print(f"F0 method: {F0_METHOD}")
-    print(f"Embedder: {EMBEDDER}")
-
-    extract_features(
-        model_name=MODEL_NAME,
-        f0_method=f0_method_enum,
-        embedder_model=EmbedderModel.CONTENTVEC,
-        include_mutes=2,
-        hardware_acceleration=DeviceType.AUTOMATIC,
-    )
-    print("Feature extraction complete!")
+    skip_step3 = not force_all and "extract" not in force_steps and step3_completed(MODEL_NAME, "rmvpe", "contentvec")
+    if skip_step3:
+        print("[Step 3/4] Features already extracted - SKIPPING")
+        print("-" * 60)
+        print("Using existing feature data.")
+    else:
+        print("[Step 3/4] Extracting features...")
+        print("-" * 60)
+        print(f"F0 method: {F0_METHOD}")
+        print(f"Embedder: {EMBEDDER}")
+        extract_features(
+            model_name=MODEL_NAME,
+            f0_method=f0_method_enum,
+            embedder_model=EmbedderModel.CONTENTVEC,
+            include_mutes=2,
+            hardware_acceleration=DeviceType.AUTOMATIC,
+        )
+        print("Feature extraction complete!")
 
     # Step 4: Train model
     print("\n" + "-" * 60)
@@ -264,10 +323,13 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python scripts/train_saltzpyre.py                  # Full training (25 epochs)
+  python scripts/train_saltzpyre.py                  # Skip completed steps, train
   python scripts/train_saltzpyre.py --dry-run        # Validate config only
   python scripts/train_saltzpyre.py --epochs 100     # Train for 100 epochs
   python scripts/train_saltzpyre.py --batch-size 4   # Lower batch size (less VRAM)
+  python scripts/train_saltzpyre.py --force          # Re-run all steps from scratch
+  python scripts/train_saltzpyre.py --force extract  # Force only feature extraction
+  python scripts/train_saltzpyre.py -f preprocess extract  # Force steps 2 & 3
 
 After training, test with:
   python scripts/convert_file.py --model Saltzpyre_v5 --input test.wav
@@ -291,8 +353,20 @@ After training, test with:
         default=DEFAULT_BATCH_SIZE,
         help=f"Training batch size (default: {DEFAULT_BATCH_SIZE})",
     )
+    parser.add_argument(
+        "--force", "-f",
+        nargs="*",
+        choices=["all", "populate", "preprocess", "extract"],
+        default=None,
+        help="Force re-run specific steps (default: skip if already done). "
+             "Use 'all' to re-run everything, or specify individual steps.",
+    )
 
     args = parser.parse_args()
+
+    # Handle --force with no arguments (means force all)
+    if args.force is not None and len(args.force) == 0:
+        args.force = ["all"]
 
     # Validate configuration
     audio_dir = AUDIO_DIR
@@ -327,6 +401,7 @@ After training, test with:
             epochs=args.epochs,
             batch_size=args.batch_size,
             audio_files=validation["audio_files"],
+            force_steps=args.force,
         )
 
         if result:
