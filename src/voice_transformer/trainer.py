@@ -6,9 +6,23 @@ using the Ultimate-RVC training suite.
 """
 
 from pathlib import Path
-from typing import Optional
-import subprocess
 import shutil
+
+# Ultimate-RVC imports for training
+from ultimate_rvc.core.train.prepare import populate_dataset, preprocess_dataset
+from ultimate_rvc.core.train.extract import extract_features
+from ultimate_rvc.core.train.train import run_training
+from ultimate_rvc.typing_extra import (
+    TrainingSampleRate,
+    AudioSplitMethod,
+    AudioNormalizationMode,
+    F0Method,
+    EmbedderModel,
+    Vocoder,
+    PretrainedType,
+    DeviceType,
+    IndexAlgorithm,
+)
 
 
 class VoiceTrainer:
@@ -25,6 +39,7 @@ class VoiceTrainer:
         output_dir: str | Path = "models",
         sample_rate: int = 40000,
         f0_method: str = "rmvpe",
+        vocoder: str = "refine_gan",
     ):
         """
         Initialize the voice trainer.
@@ -36,11 +51,14 @@ class VoiceTrainer:
                          40000 is recommended for higher quality.
             f0_method: Pitch extraction method for training.
                        Options: "rmvpe" (recommended), "fcpe", "crepe".
+            vocoder: Vocoder for audio synthesis.
+                     Options: "hifi_gan", "mrf_hifi_gan", "refine_gan" (best quality).
         """
         self.model_name = model_name
         self.output_dir = Path(output_dir)
         self.sample_rate = sample_rate
         self.f0_method = f0_method
+        self.vocoder = vocoder
         self._training_data: list[Path] = []
 
     def add_training_audio(self, audio_path: str | Path) -> None:
@@ -154,72 +172,123 @@ class VoiceTrainer:
         self,
         epochs: int = 300,
         batch_size: int = 8,
-        save_frequency: int = 50,
-        pretrained_model: str = "v2",
-        learning_rate: float = 1e-4,
+        save_frequency: int = 10,
+        detect_overtraining: bool = False,
+        overtraining_threshold: int = 50,
     ) -> Path:
         """
-        Train the voice model using Ultimate-RVC.
+        Train the voice model using Ultimate-RVC Python API.
 
         Args:
-            epochs: Number of training epochs (200-500 recommended).
+            epochs: Number of training epochs (200-600 recommended).
             batch_size: Training batch size. Larger = more stable but more VRAM.
             save_frequency: Save checkpoint every N epochs.
-            pretrained_model: Pretrained model to start from ("v1" or "v2").
-            learning_rate: Learning rate for training.
+            detect_overtraining: Whether to detect and stop on overtraining.
+            overtraining_threshold: Number of epochs without improvement before stopping.
 
         Returns:
             Path to the trained model file.
         """
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Check if Ultimate-RVC is available
-        try:
-            result = subprocess.run(
-                ["urvc-web", "--help"],
-                capture_output=True,
-                text=True,
-            )
-            urvc_available = result.returncode == 0
-        except FileNotFoundError:
-            urvc_available = False
+        if not self._training_data:
+            raise ValueError("No training data added. Call add_training_audio() or add_training_directory() first.")
 
-        if not urvc_available:
-            print("=" * 60)
-            print("Ultimate-RVC Training Instructions")
-            print("=" * 60)
-            print()
-            print("Ultimate-RVC provides a web UI for model training.")
-            print("To train your model:")
-            print()
-            print("1. Start the Ultimate-RVC web UI:")
-            print("   urvc-web")
-            print()
-            print("2. Open http://127.0.0.1:7860 in your browser")
-            print()
-            print("3. Go to the 'Train' tab and configure:")
-            print(f"   - Model name: {self.model_name}")
-            print(f"   - Dataset: {self._training_data[0].parent if self._training_data else 'your audio folder'}")
-            print(f"   - Epochs: {epochs}")
-            print(f"   - Batch size: {batch_size}")
-            print(f"   - Pitch extraction: {self.f0_method}")
-            print()
-            print("4. Click 'Start Training' and wait for completion")
-            print()
-            print("5. Your model will be saved and can be used with VoiceConverter")
-            print("=" * 60)
+        # Map string parameters to Ultimate-RVC enums
+        sample_rate_map = {
+            32000: TrainingSampleRate.HZ_32K,
+            40000: TrainingSampleRate.HZ_40K,
+        }
+        f0_method_map = {
+            "rmvpe": F0Method.RMVPE,
+            "fcpe": F0Method.FCPE,
+            "crepe": F0Method.CREPE,
+        }
+        vocoder_map = {
+            "hifi_gan": Vocoder.HIFI_GAN,
+            "mrf_hifi_gan": Vocoder.MRF_HIFI_GAN,
+            "refine_gan": Vocoder.REFINE_GAN,
+        }
 
+        training_sample_rate = sample_rate_map.get(self.sample_rate, TrainingSampleRate.HZ_40K)
+        training_f0_method = f0_method_map.get(self.f0_method.lower(), F0Method.RMVPE)
+        training_vocoder = vocoder_map.get(self.vocoder.lower(), Vocoder.REFINE_GAN)
+
+        print("=" * 60)
+        print(f"Training Voice Model: {self.model_name}")
+        print("=" * 60)
+        print(f"Audio files:    {len(self._training_data)}")
+        print(f"Epochs:         {epochs}")
+        print(f"Batch size:     {batch_size}")
+        print(f"Sample rate:    {self.sample_rate} Hz")
+        print(f"F0 method:      {self.f0_method}")
+        print(f"Vocoder:        {self.vocoder}")
+        print("=" * 60)
+
+        # Step 1: Populate dataset with audio files
+        print("\n[Step 1/4] Creating dataset...")
+        audio_files = [str(p) for p in self._training_data]
+        dataset_path = populate_dataset(
+            name=self.model_name,
+            audio_files=audio_files,
+        )
+        print(f"Dataset created at: {dataset_path}")
+
+        # Step 2: Preprocess the dataset
+        print("\n[Step 2/4] Preprocessing dataset...")
+        preprocess_dataset(
+            model_name=self.model_name,
+            dataset=dataset_path,
+            sample_rate=training_sample_rate,
+            normalization_mode=AudioNormalizationMode.POST,
+            filter_audio=True,
+            clean_audio=False,
+            split_method=AudioSplitMethod.AUTOMATIC,
+            chunk_len=3.0,
+            overlap_len=0.3,
+        )
+        print("Preprocessing complete.")
+
+        # Step 3: Extract features (pitch and embeddings)
+        print("\n[Step 3/4] Extracting features...")
+        extract_features(
+            model_name=self.model_name,
+            f0_method=training_f0_method,
+            embedder_model=EmbedderModel.CONTENTVEC,
+            include_mutes=2,
+            hardware_acceleration=DeviceType.AUTOMATIC,
+        )
+        print("Feature extraction complete.")
+
+        # Step 4: Train the model
+        print("\n[Step 4/4] Training model...")
+        print(f"This will take a while. Training {epochs} epochs...")
+        result = run_training(
+            model_name=self.model_name,
+            num_epochs=epochs,
+            batch_size=batch_size,
+            detect_overtraining=detect_overtraining,
+            overtraining_threshold=overtraining_threshold,
+            vocoder=training_vocoder,
+            index_algorithm=IndexAlgorithm.AUTO,
+            pretrained_type=PretrainedType.DEFAULT,
+            save_interval=save_frequency,
+            save_all_checkpoints=False,
+            save_all_weights=False,
+            hardware_acceleration=DeviceType.AUTOMATIC,
+        )
+
+        if result:
+            model_file, index_file = result
+            print("\n" + "=" * 60)
+            print("Training Complete!")
+            print("=" * 60)
+            print(f"Model file: {model_file}")
+            print(f"Index file: {index_file}")
+            return Path(model_file)
+        else:
+            print("\nTraining completed but no model file returned.")
             return self.output_dir / f"{self.model_name}.pth"
-
-        # If Ultimate-RVC CLI training is available, use it
-        print(f"Starting training for model: {self.model_name}")
-        print(f"Epochs: {epochs}, Batch size: {batch_size}")
-
-        # Note: Ultimate-RVC primarily uses the web UI for training
-        # The CLI is mainly for inference
-        print("Please use 'urvc-web' command to start the training UI")
-
-        return self.output_dir / f"{self.model_name}.pth"
 
     def get_training_info(self) -> dict:
         """
@@ -242,6 +311,7 @@ class VoiceTrainer:
             "output_dir": str(self.output_dir),
             "sample_rate": self.sample_rate,
             "f0_method": self.f0_method,
+            "vocoder": self.vocoder,
             "num_files": len(self._training_data),
             "total_duration_minutes": round(total_duration / 60, 2),
             "training_data": [str(p) for p in self._training_data],

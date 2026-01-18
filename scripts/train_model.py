@@ -88,6 +88,12 @@ Tips for best results:
         help="Pitch extraction method (default: rmvpe)",
     )
     parser.add_argument(
+        "--vocoder", "-v",
+        default="refine_gan",
+        choices=["hifi_gan", "mrf_hifi_gan", "refine_gan"],
+        help="Vocoder for synthesis (default: refine_gan - best quality)",
+    )
+    parser.add_argument(
         "--prepare-only",
         action="store_true",
         help="Only prepare the dataset, don't start training",
@@ -110,6 +116,7 @@ Tips for best results:
         output_dir=args.output_dir,
         sample_rate=args.sample_rate,
         f0_method=args.f0_method,
+        vocoder=args.vocoder,
     )
 
     # Add training data
@@ -135,6 +142,7 @@ Tips for best results:
     print(f"Output dir:     {info['output_dir']}")
     print(f"Sample rate:    {info['sample_rate']} Hz")
     print(f"F0 method:      {info['f0_method']}")
+    print(f"Vocoder:        {info['vocoder']}")
     print(f"Audio files:    {info['num_files']}")
     print(f"Total duration: {info['total_duration_minutes']} minutes")
     print("=" * 50 + "\n")
@@ -153,17 +161,12 @@ Tips for best results:
             print(f"  - {f}")
         sys.exit(0)
 
-    # Prepare dataset
-    print("Preparing dataset...")
-    dataset_path = trainer.prepare_dataset()
-    print(f"Dataset prepared at: {dataset_path}\n")
-
     if args.prepare_only:
-        print("Dataset preparation complete. Run without --prepare-only to train.")
+        print("Note: --prepare-only is deprecated. Ultimate-RVC handles preprocessing automatically.")
+        print("Run without --prepare-only to start full training pipeline.")
         sys.exit(0)
 
-    # Start training
-    print("Starting training...")
+    # Start training (includes preprocessing, feature extraction, and training)
     model_path = trainer.train(
         epochs=args.epochs,
         batch_size=args.batch_size,

@@ -224,3 +224,6 @@ audio/training/prepared/*
 *.mp3
 *.flac
 *.ogg
+
+venv
+models
