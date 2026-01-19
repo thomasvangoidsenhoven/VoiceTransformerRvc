@@ -16,3 +16,5 @@ numpy>=1.26.0
 # pytest>=7.0.0
 # black>=23.0.0
 # ruff>=0.1.0
+
+ipywidgets
