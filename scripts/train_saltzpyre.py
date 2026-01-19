@@ -30,7 +30,7 @@ from pathlib import Path
 # Pre-configured settings for Saltzpyre voice training
 
 # Model identification
-MODEL_NAME = "Saltzpyre_v7"
+MODEL_NAME = "Saltzpyre_titan_v1"
 
 # Audio source
 AUDIO_DIR = Path("audio/training/saltzpyre")
@@ -266,8 +266,6 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str], 
     else:
         print("[Step 3/4] Extracting features...")
         print("-" * 60)
-        print(f"F0 method: {F0_METHOD}")
-        print(f"Embedder: {EMBEDDER}")
         extract_features(
             model_name=MODEL_NAME,
             f0_method=f0_method_enum,
@@ -283,7 +281,6 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str], 
     print("-" * 60)
     print(f"Epochs: {epochs}")
     print(f"Batch size: {batch_size}")
-    print(f"Vocoder: {VOCODER}")
     print("\nTraining started... This will take a while.")
     print("Progress will be shown below.\n")
 
@@ -295,7 +292,8 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str], 
         overtraining_threshold=50,
         vocoder=vocoder_enum,
         index_algorithm=IndexAlgorithm.AUTO,
-        pretrained_type=PretrainedType.DEFAULT,
+        pretrained_type=PretrainedType.CUSTOM,
+        custom_pretrained="Titan 48000",
         save_interval=SAVE_INTERVAL,
         save_all_checkpoints=False,
         save_all_weights=False,
