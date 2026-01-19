@@ -30,20 +30,16 @@ from pathlib import Path
 # Pre-configured settings for Saltzpyre voice training
 
 # Model identification
-MODEL_NAME = "Saltzpyre_v6"  # v5 because v4 failed with REFINE_GAN at 32K
+MODEL_NAME = "Saltzpyre_v7"
 
 # Audio source
 AUDIO_DIR = Path("audio/training/saltzpyre")
 
 # Training parameters
-DEFAULT_EPOCHS = 600      # Quick test run (increase for production)
-DEFAULT_BATCH_SIZE = 8   # Adjust based on VRAM (lower if OOM)
-SAVE_INTERVAL = 50       # Save checkpoint every N epochs
+DEFAULT_EPOCHS = 25      # Quick test run (increase for production)
+DEFAULT_BATCH_SIZE = 5   # Adjust based on VRAM (lower if OOM)
+SAVE_INTERVAL = 10       # Save checkpoint every N epochs
 
-# Best quality settings
-F0_METHOD = "rmvpe"      # Best pitch extraction
-VOCODER = "refine_gan"   # Best quality vocoder (requires 40K or 48K)
-EMBEDDER = "contentvec"  # Audio embedding model
 
 
 # =============================================================================
@@ -165,8 +161,6 @@ def print_config(epochs: int, batch_size: int, validation: dict):
     print("-" * 60)
     print(f"Epochs:         {epochs}")
     print(f"Batch size:     {batch_size}")
-    print(f"F0 method:      {F0_METHOD}")
-    print(f"Vocoder:        {VOCODER}")
     print(f"Save interval:  {SAVE_INTERVAL}")
     print("=" * 60)
 
@@ -216,9 +210,9 @@ def run_training_pipeline(epochs: int, batch_size: int, audio_files: list[str], 
     )
 
     # Map configuration to enums
-    sample_rate_enum = TrainingSampleRate.HZ_32K  # 40K for REFINE_GAN compatibility
+    sample_rate_enum = TrainingSampleRate.HZ_48K  # 40K for REFINE_GAN compatibility
     f0_method_enum = F0Method.RMVPE
-    vocoder_enum = Vocoder.REFINE_GAN
+    vocoder_enum = Vocoder.HIFI_GAN
 
     # Step 1: Populate dataset
     print("\n" + "-" * 60)
