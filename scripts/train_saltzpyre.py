@@ -30,15 +30,15 @@ from pathlib import Path
 # Pre-configured settings for Saltzpyre voice training
 
 # Model identification
-MODEL_NAME = "Saltzpyre_v5"  # v5 because v4 failed with REFINE_GAN at 32K
+MODEL_NAME = "Saltzpyre_v6"  # v5 because v4 failed with REFINE_GAN at 32K
 
 # Audio source
 AUDIO_DIR = Path("audio/training/saltzpyre")
 
 # Training parameters
-DEFAULT_EPOCHS = 25      # Quick test run (increase for production)
+DEFAULT_EPOCHS = 600      # Quick test run (increase for production)
 DEFAULT_BATCH_SIZE = 8   # Adjust based on VRAM (lower if OOM)
-SAVE_INTERVAL = 25       # Save checkpoint every N epochs
+SAVE_INTERVAL = 50       # Save checkpoint every N epochs
 
 # Best quality settings
 F0_METHOD = "rmvpe"      # Best pitch extraction
