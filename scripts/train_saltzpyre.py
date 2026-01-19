@@ -30,14 +30,14 @@ from pathlib import Path
 # Pre-configured settings for Saltzpyre voice training
 
 # Model identification
-MODEL_NAME = "Saltzpyre_titan_v1"
+MODEL_NAME = "Saltzpyre_titan_v2"
 
 # Audio source
-AUDIO_DIR = Path("audio/training/saltzpyre")
+AUDIO_DIR = Path("audio/training/saltzpyre_clean")
 
 # Training parameters
 DEFAULT_EPOCHS = 25      # Quick test run (increase for production)
-DEFAULT_BATCH_SIZE = 5   # Adjust based on VRAM (lower if OOM)
+DEFAULT_BATCH_SIZE = 6   # Adjust based on VRAM (lower if OOM)
 SAVE_INTERVAL = 10       # Save checkpoint every N epochs
 
 
